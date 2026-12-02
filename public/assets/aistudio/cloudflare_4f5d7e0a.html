@@ -61,6 +61,29 @@
 
   <script>
     const WORKER_URL = "https://groq-proxy.chrisjones59.workers.dev/chat/completions";
+    const TURNSTILE_SITEKEY = "0x4AAAAAAGclzHrR5VtJ673f";
+
+    // Renders a fresh single-use Turnstile token for each request.
+    function getTurnstileToken() {
+      return new Promise((resolve, reject) => {
+        const go = () => {
+          const box = document.createElement("div");
+          box.style.cssText = "position:fixed;bottom:8px;right:8px;z-index:1000";
+          document.body.appendChild(box);
+          const id = turnstile.render(box, {
+            sitekey: TURNSTILE_SITEKEY,
+            callback: (t) => { turnstile.remove(id); box.remove(); resolve(t); },
+            "error-callback": () => { turnstile.remove(id); box.remove(); reject(new Error("Turnstile failed")); },
+          });
+        };
+        if (window.turnstile) return go();
+        const s = document.createElement("script");
+        s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+        s.onload = go;
+        s.onerror = () => reject(new Error("Turnstile failed to load"));
+        document.head.appendChild(s);
+      });
+    }
     const MODEL = "openai/gpt-oss-120b";
 
     const promptEl = document.getElementById("prompt");
@@ -77,9 +100,10 @@
       responseEl.value = "";
 
       try {
+        const token = await getTurnstileToken();
         const res = await fetch(WORKER_URL, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Turnstile-Token": token },
           body: JSON.stringify({
             model: MODEL,
             messages: [{ role: "user", content: prompt }],

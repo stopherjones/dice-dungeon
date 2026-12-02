@@ -6,6 +6,7 @@
 import { CharacterStats, HeroClassId, StatType } from '../types/game';
 import { Destiny, formatTitle } from '../utils/destiny';
 import destinyData from '../data/destiny.json';
+import { getTurnstileToken } from './turnstile';
 
 export const GROQ_WORKER_URL = 'https://groq-proxy.chrisjones59.workers.dev/chat/completions';
 export const GROQ_MODEL = 'openai/gpt-oss-120b';
@@ -56,9 +57,6 @@ export async function generateGroqDestiny(
   const sorted = [...statList].sort((a, b) => stats[b] - stats[a]);
   const highest = sorted[0];
   const lowest = sorted[sorted.length - 1];
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   const systemPrompt = `You are the Oracle of Destiny for an old-school tabletop dungeon crawler.
 You analyze an adventurer's 5 rolled attributes (rolled via 4d6 drop lowest):
@@ -112,11 +110,21 @@ Summary: Total ${total}, Highest: ${highest} (${stats[highest]}), Lowest: ${lowe
 
 Determine their canonical Race, Class, and narrative calling reason.`;
 
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
   try {
+    // Each proxy request needs its own single-use Turnstile token.
+    const turnstileToken = await getTurnstileToken();
+
+    // The request timeout starts only once the token is in hand.
+    const controller = new AbortController();
+    timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
     const res = await fetch(GROQ_WORKER_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Turnstile-Token': turnstileToken,
       },
       body: JSON.stringify({
         model: GROQ_MODEL,
@@ -195,7 +203,7 @@ Determine their canonical Race, Class, and narrative calling reason.`;
       source: 'groq',
     };
   } catch (err: unknown) {
-    clearTimeout(timeoutId);
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
     console.warn('Groq Destiny assignment failed or timed out, activating fallback:', err);
     return null;
   }
